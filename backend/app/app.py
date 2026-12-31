@@ -56,20 +56,23 @@ def clear_notification():
         try:
             token = data["token"]
         except KeyError:
-            logging.warn("Invalid request: %s", str(data))
+            logging.warning("clear_notification missing_keys")
             return jsonify(success=False, message="bad request, missing keys")
         if not isinstance(token, str) or len(token) > 256 or len(token) < 32:
-            logging.warn("Invalid request: %s", str(data))
+            logging.warning("clear_notification invalid_token")
             return jsonify(success=False, message="bad token")
 
         obj = db.collection.find_one({"token": str(token)})
         if not obj or not "_id" in obj:
-            logging.warn("Token %s not found in db", str(token))
+            logging.warning("clear_notification unknown_device")
             return jsonify(success=False)
         db.collection.update_one({"_id": obj["_id"]}, {"$set": {"ios_onscreen": False}})
-        logging.warn("Updated session for %s", str(data))
         if hooksEnabled:
-            hooks.post_clear(token, data["from"])
+            try:
+                hooks.post_clear(token, data["from"])
+            except Exception:
+                logging.error("clear_notification hook_failed")
+                return jsonify(success=False), 500
     return jsonify(success=True)
 
 
@@ -106,27 +109,27 @@ def save_location_to_backend(data):
         token = data["token"]
         accuracy = data["accuracy"]
     except KeyError:
-        logging.warn("Bad request, missing keys: %s" % data)
+        logging.warning("post_location missing_keys")
         return jsonify(success=False, message="bad request, missing keys")
     else:
         if not isinstance(lat, float) or not isinstance(lon, float):
-            logging.warn("Bad request, invalid key(s): %s" % data)
+            logging.warning("post_location invalid_coordinates")
             return jsonify(success=False, message="bad lat/lon")
         if not isinstance(accuracy, float) and not isinstance(accuracy, int):
-            logging.warn("Bad request, invalid key(s): %s" % data)
+            logging.warning("post_location invalid_accuracy")
             return jsonify(success=False, message="invalid accuracy")
         if source != "ios" and source != "android":
-            logging.warn("Bad request, invalid key(s): %s" % data)
+            logging.warning("post_location invalid_source")
             return jsonify(success=False, message="bad source")
         if not isinstance(token, str) or len(token) > 192 or len(token) < 32:
             if token != "anon" and token != "anon2":
-                logging.warn("Bad request, invalid key(s): %s" % data)
+                logging.warning("post_location invalid_token")
                 return jsonify(success=False, message="bad token")
         if not isinstance(ahead, int) or ahead < 0 or ahead > 60:
-            logging.warn("Bad request, invalid key(s): %s" % data)
+            logging.warning("post_location invalid_ahead")
             return jsonify(success=False, message="invalid ahead value")
         if not isinstance(intensity, int) or intensity < 0 or intensity > 130:
-            logging.warn("Bad request, invalid key(s): %s" % data)
+            logging.warning("post_location invalid_intensity")
             return jsonify(success=False, message="invalid intensity value")
 
         ## TRAVEL MODE
@@ -136,7 +139,7 @@ def save_location_to_backend(data):
         except KeyError:
             speed = 0
         if not isinstance(speed, float) and not isinstance(speed, int):
-            logging.warn("Invalid speed value: %s" % data)
+            logging.warning("post_location invalid_speed")
             return jsonify(success=False, message="invalid speed value")
         # get last speed and last updated time
         obj = db.collection.find_one({"token": str(token)})
@@ -144,15 +147,12 @@ def save_location_to_backend(data):
         last_time = datetime.datetime.utcnow()
         last_time = None
         last_latlon = None
-        if not obj or not "_id" in obj:
-            logging.warn("Token %s not found in db", str(token))
-        else:
+        if obj and "_id" in obj:
             try:
                 last_speed = obj["travelmode_speed"]
                 last_time = obj["last_updated"]
                 last_latlon = (obj["lat"], obj["lon"])
             except KeyError:
-                logging.warn("No travelmode for client")
                 last_speed = -1
                 pass
 
@@ -163,7 +163,6 @@ def save_location_to_backend(data):
             if not current_latlon or not last_latlon:
                 if current_speed >= 0:
                     ret_speed = current_speed
-                logging.warn("unable to interpolate speed, using client reported=%d" % current_speed)
             else:
                 if last_latlon:
                     # based on the last update and the last update's timestamp,
@@ -172,9 +171,6 @@ def save_location_to_backend(data):
                     km_dist = geopy.distance.vincenty((last_latlon[0], last_latlon[1]), (current_latlon[0], current_latlon[1])).km
                     h_diff = (datetime.datetime.utcnow()-last_time).total_seconds()/3600
                     ret_speed = km_dist/h_diff
-                    logging.warn("DISTNACE between %f/%f and %f/%f in %d seconds: %f" % (last_latlon[0],
-                        last_latlon[1], current_latlon[0], current_latlon[1],
-                        (datetime.datetime.utcnow()-last_time).total_seconds(), ret_speed))
                 else:
                     # well we're fucked now
                     pass
@@ -204,8 +200,6 @@ def save_location_to_backend(data):
 
         if token != "anon" and not "ignore" in data:
             db.collection.update(key, insert_data, upsert=True)
-            logging.warn("inserted new client data for %s: %s" % (token,
-                insert_data))
 
     try:
         altitude = data["altitude"]
@@ -213,8 +207,8 @@ def save_location_to_backend(data):
         pressure = data["pressure"]
         timestamp = data["timestamp"]
         # lat + lon + accuracy already processed above
-    except KeyError as e:
-        logging.warn("request does not include barometric parameters: %s" % e)
+    except KeyError:
+        pass
     else:
         invalidKey = None
         if not isinstance(altitude, float) and not isinstance(altitude, int):
@@ -230,7 +224,7 @@ def save_location_to_backend(data):
                 invalidKey = "timestamp"
 
         if invalidKey:
-            logging.warn("Bad request, invalid values for non-omitted key(s): %s - %s" % (invalidKey, data))
+            logging.warning("post_location invalid_%s", invalidKey)
             return jsonify(success=False, message="invalid non-omitted value %s" % invalidKey)
 
         device_str = source
@@ -250,14 +244,12 @@ def save_location_to_backend(data):
         }
         if not "ignore" in data:
             db.pressure.insert(pressure_data)
-        logging.warn("inserted new barometric data: %s" % pressure_data)
 
     if hooksEnabled:
         try:
             hooks.post_insert(data, travelmode_speed)
-        except Exception as e:
-            logging.error("hooks enabled but execution failed: %s" % e)
-            pass
+        except Exception:
+            logging.error("post_location hook_failed")
 
     return jsonify(success=True)
 
@@ -271,15 +263,14 @@ def unregister():
         return jsonify(success=False, message="bad request")
 
     if not isinstance(token, str) or len(token) > 192 or len(token) < 32:
-        logging.warn("Bad request, invalid key(s): %s" % data)
+        logging.warning("unregister invalid_token")
         return jsonify(success=False, message="bad token")
 
     obj = db.collection.find_one({"token": str(token)})
     if not obj or not "_id" in obj:
-        logging.warn("Token %s not found in db", str(token))
+        logging.warning("unregister unknown_device")
         return jsonify(success=False)
     db.collection.remove(obj["_id"])
-    logging.warn("Unregistered client %s", str(data))
 
 # Executed when a new websocket client connects. Currently no-op.
 @socketio.on("connect", namespace="/tile")
