@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.preference.PreferenceManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
@@ -53,6 +54,10 @@ companion object {
             // Permission has already been granted
         }
     }
+
+    fun canUploadLocation(context: Context): Boolean =
+        PreferenceManager.getDefaultSharedPreferences(context).getBoolean("notification", false) &&
+            isLocationPermissionGranted(context)
 
     fun isLocationPermissionGranted(context : Context) : Boolean{
        return ContextCompat.checkSelfPermission(

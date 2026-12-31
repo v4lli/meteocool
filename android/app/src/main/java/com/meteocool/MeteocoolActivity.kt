@@ -26,7 +26,6 @@ import com.google.android.gms.tasks.OnCompleteListener
 import com.google.firebase.iid.FirebaseInstanceId
 import com.meteocool.location.LocationResultHelper
 import com.meteocool.location.LocationUpdatesBroadcastReceiver
-import com.meteocool.location.UploadLocation
 import com.meteocool.location.WebAppInterface
 import org.jetbrains.anko.doAsync
 
@@ -44,8 +43,6 @@ class MeteocoolActivity : AppCompatActivity(), GoogleApiClient.ConnectionCallbac
             intent.action = LocationUpdatesBroadcastReceiver.ACTION_PROCESS_UPDATES
             return PendingIntent.getBroadcast(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT)
         }
-
-    private var  requestingLocationUpdates = false
 
     /**
      * The entry point to Google Play Services.
@@ -70,14 +67,6 @@ class MeteocoolActivity : AppCompatActivity(), GoogleApiClient.ConnectionCallbac
             })
 
         mFusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
-        if(Validator.isLocationPermissionGranted(this)) {
-            Log.d("Location", "Start Fused")
-            requestLocationUpdates()
-        }else{
-            if(requestingLocationUpdates) {
-                stopLocationRequests()
-            }
-        }
 
         setContentView(R.layout.activity_meteocool)
         val appVersion = findViewById<TextView>(R.id.app_version)
@@ -99,35 +88,24 @@ class MeteocoolActivity : AppCompatActivity(), GoogleApiClient.ConnectionCallbac
 
     }
 
-    /**
-     * Handles the Request Updates button and requests start of location updates.
-     */
-   private fun requestLocationUpdates() {
+    private fun syncLocationUpdates() {
         try {
-                Log.i(TAG, "Starting location updates")
-                mFusedLocationClient.requestLocationUpdates(
-                    locationRequest, pendingIntent
-                )
-            requestingLocationUpdates = true
-
+            if (Validator.canUploadLocation(this)) {
+                mFusedLocationClient.requestLocationUpdates(locationRequest, pendingIntent)
+            } else {
+                // A pending intent can outlive the activity that registered it.
+                mFusedLocationClient.removeLocationUpdates(pendingIntent)
+                if (Validator.isLocationPermissionGranted(this)) {
+                    // Keep foreground map positioning local when notifications are off.
+                    mFusedLocationClient.lastLocation.addOnSuccessListener(this) { location ->
+                        if (location != null) LocationResultHelper(this, location).saveResults()
+                    }
+                }
+            }
         } catch (e: SecurityException) {
-            e.printStackTrace()
+            Log.w(TAG, "Location permission changed", e)
         }
-
     }
-
-    private fun stopLocationRequests(){
-            Log.i(TAG, "Stopping location updates")
-        val token = defaultSharedPreferences.getString("fb", "no token")!!
-        doAsync {
-            NetworkUtility.sendPostRequest(JSONUnregisterNotification(token), NetworkUtility.POST_UNREGISTER_TOKEN)
-        }
-            mFusedLocationClient.removeLocationUpdates(pendingIntent)
-
-        requestingLocationUpdates = false
-    }
-
-
 
     override fun onStart() {
         super.onStart()
@@ -151,6 +129,7 @@ class MeteocoolActivity : AppCompatActivity(), GoogleApiClient.ConnectionCallbac
         super.onResume()
         cancelNotifications()
         defaultSharedPreferences.registerOnSharedPreferenceChangeListener(this)
+        syncLocationUpdates()
     }
 
     override fun onPause() {
@@ -199,20 +178,19 @@ class MeteocoolActivity : AppCompatActivity(), GoogleApiClient.ConnectionCallbac
                 }
             }
             "notification" -> {
-                val isNotificationON = sharedPreferences!!.getBoolean(key, false)
-                Log.i(TAG, "Preference value $key was updated to $isNotificationON ")
-                if(isNotificationON && !requestingLocationUpdates){
-                    requestLocationUpdates()
-                }else{
-                    if(requestingLocationUpdates) {
-                        stopLocationRequests()
+                syncLocationUpdates()
+                if (sharedPreferences!!.getBoolean(key, false)) {
+                    Validator.checkAndroidPermissions(this, this)
+                } else {
+                    val token = sharedPreferences.getString("fb", null) ?: return
+                    doAsync {
+                        NetworkUtility.sendPostRequest(JSONUnregisterNotification(token), NetworkUtility.POST_UNREGISTER_TOKEN)
                     }
                 }
             }
             "notification_intensity"->{
                 val intensity = sharedPreferences!!.getString(key, "-1")!!.toInt()
                 Log.i(TAG, "Preference value $key was updated to $intensity")
-                UploadLocation().execute()
             }
             "notification_time"->{
                 val time = sharedPreferences!!.getString(key, "-1")!!.toInt()
