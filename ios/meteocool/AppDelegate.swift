@@ -67,18 +67,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             return
         }
 
-        let task = URLSession.shared.dataTask(with: request) { data, response, error in
-            guard let data = NetworkHelper.checkResponse(data: data, response: response, error: error) else {
-                return
-            }
-
-            if let json = ((try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any]) as [String : Any]??) {
-                if let errorMessage = json?["error"] as? String {
-                    NSLog("ERROR: \(errorMessage)")
-                }
-            }
-        }
-        task.resume()
+        URLSession.shared.dataTask(with: request, completionHandler: NetworkHelper.checkResponse).resume()
     }
 }
 
@@ -87,12 +76,11 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         let token = deviceToken.map { data -> String in
             return String(format: "%02.2hhx", data)
         }.joined()
-        NSLog("Device Token: \(token)")
         SharedNotificationManager.setToken(token: token)
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        NSLog("Failed to register for remote notifications with error: \(error)")
+        NSLog("Failed to register for remote notifications (\((error as NSError).code))")
     }
 }
 

@@ -227,7 +227,7 @@ class LocationUpdater: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        NSLog("CLLocationManager error: \(error)")
+        NSLog("CLLocationManager error \((error as NSError).code)")
     }
 
     // interface methods to the backend
@@ -271,17 +271,6 @@ class LocationUpdater: NSObject, CLLocationManagerDelegate {
             return
         }
 
-        let task = URLSession.shared.dataTask(with: request) { data, response, error in
-            guard let data = NetworkHelper.checkResponse(data: data, response: response, error: error) else {
-                return
-            }
-
-            if let json = ((try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any]) as [String : Any]??) {
-                if let errorMessage = json?["error"] as? String {
-                    NSLog("ERROR: \(errorMessage)")
-                }
-            }
-        }
-        task.resume()
+        URLSession.shared.dataTask(with: request, completionHandler: NetworkHelper.checkResponse).resume()
     }
 }

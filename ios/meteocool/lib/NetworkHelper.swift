@@ -2,7 +2,6 @@ import UIKit
 
 class NetworkHelper {
     static let apiURL = URL(string: "https://meteocool.com/")!
-    static let debug: Bool = true
 
     static func createRequest(dst: String, method: String) -> URLRequest? {
         var request = URLRequest(url: URL(string: dst, relativeTo: apiURL)!)
@@ -12,10 +11,6 @@ class NetworkHelper {
 
     static func createJSONPostRequest(dst: String, dictionary: [String: Any]) -> URLRequest? {
         let json = try! JSONSerialization.data(withJSONObject: dictionary)
-        if let jsonString = String(data: json, encoding: .utf8), debug {
-            NSLog("POST: /\(String(describing: dst)) <- \(jsonString)")
-        }
-
         var request = createRequest(dst: dst, method: "POST")
         request?.httpBody = json
         request?.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -23,22 +18,18 @@ class NetworkHelper {
         return request
     }
 
-    static func checkResponse(data: Data?, response: URLResponse?, error: Error?) -> Data? {
+    static func checkResponse(data: Data?, response: URLResponse?, error: Error?) {
         guard let data = data, error == nil else {
-            NSLog("ERROR: \(String(describing: error))")
-            return nil
+            NSLog("Network request failed")
+            return
         }
 
-        let dst = response?.url?.path ?? ""
         if let httpStatus = response as? HTTPURLResponse, httpStatus.statusCode != 200 {
-            NSLog("RESP: \(String(describing: dst)) -> \(httpStatus.statusCode)")
-            return nil
+            NSLog("HTTP error \(httpStatus.statusCode)")
+            return
         }
-        if let responseString = String(data: data, encoding: .utf8) {
-            if (debug) {
-                NSLog("RESP: \(String(describing: dst)) -> \(responseString)")
-            }
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], json["error"] is String {
+            NSLog("Server reported an error")
         }
-        return data
     }
 }
